@@ -1,0 +1,17 @@
+{
+  "name": "florva-v3",
+  "private": true,
+  "version": "3.0.0",
+  "description": "Florva V3 — Botanical Plant Care & Gardening Platform (Modular TypeScript Backend + React Frontend)",
+  "scripts": {
+    "install:backend": "npm --prefix backend install",
+    "install:frontend": "npm --prefix frontend install",
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend start"
+  }
+}
