@@ -137,6 +137,27 @@ const updateBookingStatus = async (
   }
 };
 
+const addStatusNote = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const booking = await ServiceBookingManager.addGardenerStatusNote(
+      req.params.id,
+      req.user!._id,
+      req.body?.note
+    );
+    res.status(200).json({
+      success: true,
+      message: 'Status update note added.',
+      booking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const ServiceBookingController = {
   createBooking,
   getMyBookings,
@@ -145,4 +166,5 @@ export const ServiceBookingController = {
   getBookingById,
   cancelBooking,
   updateBookingStatus,
+  addStatusNote,
 };

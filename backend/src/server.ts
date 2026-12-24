@@ -11,6 +11,11 @@ const startServer = async (): Promise<void> => {
     console.log(`Environment: ${env.nodeEnv}`);
     console.log(`Server URL:  http://localhost:${env.port}`);
     console.log(`Health:      http://localhost:${env.port}/api/health`);
+    if (!env.isStripeConfigured) {
+      console.warn(
+        'Stripe Notice: STRIPE_SECRET_KEY is not configured with a real Test Mode key in backend/.env. Online Checkout redirects will return 503 until configured.'
+      );
+    }
     console.log('==========================================');
   });
 

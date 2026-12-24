@@ -13,6 +13,7 @@ import {
   Calendar,
   Sprout,
   Droplets,
+  FileText,
 } from 'lucide-react';
 
 export function getCustomerSidebarLinks({
@@ -36,7 +37,8 @@ export function getCustomerSidebarLinks({
       active: pathname === '/orders',
       ...(ordersCount !== undefined ? { count: ordersCount } : {}),
     },
-    { label: 'Service Bookings', icon: Calendar, to: '/bookings', active: pathname === '/bookings' },
+    { label: 'Service Bookings', icon: Calendar, to: '/bookings', active: pathname === '/bookings' || pathname.startsWith('/bookings/') },
+    { label: 'Invoices', icon: FileText, to: '/invoices', active: pathname === '/invoices' || pathname.startsWith('/invoices/') },
     {
       label: 'My Plants',
       icon: Sprout,
@@ -84,6 +86,7 @@ export function getGardenerSidebarLinks({
     makeTabItem('Shop Orders', ShoppingBag, 'orders', stats.ordersCount),
     makeTabItem('Gardening Services', Wrench, 'services'),
     makeTabItem('Service Bookings', Calendar, 'bookings'),
+    makeTabItem('Invoices', FileText, 'invoices'),
     makeTabItem('Sales Analytics', BarChart3, 'analytics'),
     makeTabItem('Reviews', MessageSquare, 'reviews'),
     { label: 'Profile / Settings', icon: User, to: '/profile', active: pathname === '/profile' },
@@ -115,6 +118,7 @@ export function getAdminSidebarLinks({
     makeTabItem('Categories', Layers, 'categories'),
     makeTabItem('Order Monitoring', ShoppingBag, 'orders', stats.totalOrders),
     makeTabItem('Service Bookings', Calendar, 'bookings'),
+    makeTabItem('Invoices', FileText, 'invoices'),
     makeTabItem('Reviews & Moderation', MessageSquare, 'reviews'),
     makeTabItem('Platform Analytics', BarChart3, 'analytics'),
     { label: 'Profile / Settings', icon: User, to: '/profile', active: pathname === '/profile' },

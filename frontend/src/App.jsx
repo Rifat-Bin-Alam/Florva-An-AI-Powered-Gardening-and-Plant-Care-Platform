@@ -25,7 +25,13 @@ import GardenerRegisterPage from './pages/auth/GardenerRegisterPage';
 // Customer Workspace Pages
 import CustomerDashboardPage from './pages/customer/CustomerDashboardPage';
 import CustomerOrdersPage from './pages/customer/CustomerOrdersPage';
+import OrderDetailPage from './pages/customer/OrderDetailPage';
 import CustomerBookingsPage from './pages/customer/CustomerBookingsPage';
+import BookingDetailPage from './pages/customer/BookingDetailPage';
+import CustomerInvoicesPage from './pages/customer/CustomerInvoicesPage';
+import InvoiceDetailPage from './pages/customer/InvoiceDetailPage';
+import PaymentSuccessPage from './pages/customer/PaymentSuccessPage';
+import PaymentCancelPage from './pages/customer/PaymentCancelPage';
 import MyPlantsPage from './pages/customer/MyPlantsPage';
 import PlantDetailPage from './pages/customer/PlantDetailPage';
 import CheckoutPage from './pages/customer/CheckoutPage';
@@ -95,10 +101,74 @@ export default function App() {
               }
             />
             <Route
+              path="/orders/:id"
+              element={
+                <ProtectedRoute allowedRoles={['customer', 'gardener', 'admin']}>
+                  <OrderDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/bookings"
               element={
                 <ProtectedRoute allowedRoles={['customer']}>
                   <CustomerBookingsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/bookings/:id"
+              element={
+                <ProtectedRoute allowedRoles={['customer']}>
+                  <BookingDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invoices"
+              element={
+                <ProtectedRoute allowedRoles={['customer']}>
+                  <CustomerInvoicesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invoices/order/:orderId"
+              element={
+                <ProtectedRoute allowedRoles={['customer', 'gardener', 'admin']}>
+                  <InvoiceDetailPage lookupMode="order" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invoices/booking/:bookingId"
+              element={
+                <ProtectedRoute allowedRoles={['customer', 'gardener', 'admin']}>
+                  <InvoiceDetailPage lookupMode="booking" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invoices/:id"
+              element={
+                <ProtectedRoute allowedRoles={['customer', 'gardener', 'admin']}>
+                  <InvoiceDetailPage lookupMode="id" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/payment/success"
+              element={
+                <ProtectedRoute allowedRoles={['customer']}>
+                  <PaymentSuccessPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/payment/cancel"
+              element={
+                <ProtectedRoute allowedRoles={['customer']}>
+                  <PaymentCancelPage />
                 </ProtectedRoute>
               }
             />

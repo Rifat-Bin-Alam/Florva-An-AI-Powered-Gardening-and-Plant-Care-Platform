@@ -1,8 +1,38 @@
 import mongoose, { Schema } from 'mongoose';
-import type { IServiceBookingDocument } from './service-booking.interface.js';
+import type {
+  IBookingStatusHistoryEntry,
+  IServiceBookingDocument,
+} from './service-booking.interface.js';
+
+const bookingStatusHistorySchema = new Schema<IBookingStatusHistoryEntry>(
+  {
+    status: {
+      type: String,
+      enum: [
+        'pending',
+        'confirmed',
+        'in_progress',
+        'completed',
+        'rejected',
+        'cancelled',
+      ],
+      required: true,
+    },
+    note: { type: String, trim: true, maxlength: 500, default: '' },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    updatedByRole: {
+      type: String,
+      enum: ['customer', 'gardener', 'admin', 'system'],
+      default: 'system',
+    },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
 
 /**
- * ServiceBooking Schema — matches V2 `servicebookings` collection in `florva`.
+ * ServiceBooking Schema — matches existing `servicebookings` collection in `florva`.
+ * Keeps booking fulfillment status strictly separate from Stripe payment status.
  */
 const serviceBookingSchema = new Schema<IServiceBookingDocument>(
   {
@@ -66,16 +96,43 @@ const serviceBookingSchema = new Schema<IServiceBookingDocument>(
     },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'rejected', 'completed', 'cancelled'],
+      enum: [
+        'pending',
+        'confirmed',
+        'in_progress',
+        'completed',
+        'rejected',
+        'cancelled',
+      ],
       default: 'pending',
     },
     statusNote: {
       type: String,
       trim: true,
-      maxlength: [300, 'Status note cannot exceed 300 characters'],
+      maxlength: [500, 'Status note cannot exceed 500 characters'],
       default: '',
     },
+    statusHistory: {
+      type: [bookingStatusHistorySchema],
+      default: [],
+    },
+    paymentMethod: {
+      type: String,
+      default: 'Online Payment (Stripe)',
+      trim: true,
+    },
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'pending', 'paid', 'failed', 'cancelled', 'refunded'],
+      default: 'unpaid',
+    },
+    stripeSessionId: { type: String, default: '', trim: true },
+    stripePaymentIntentId: { type: String, default: '', trim: true },
+    paidAt: { type: Date, default: null },
+    invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', default: null },
+    invoiceCode: { type: String, default: '', trim: true },
     confirmedAt: { type: Date, default: null },
+    inProgressAt: { type: Date, default: null },
     rejectedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     cancelledAt: { type: Date, default: null },
@@ -87,6 +144,7 @@ const serviceBookingSchema = new Schema<IServiceBookingDocument>(
 
 serviceBookingSchema.index({ customer: 1, createdAt: -1 });
 serviceBookingSchema.index({ gardener: 1, status: 1, preferredDate: 1 });
+serviceBookingSchema.index({ stripeSessionId: 1 }, { sparse: true });
 
 export const ServiceBooking = mongoose.model<IServiceBookingDocument>(
   'ServiceBooking',

@@ -26,6 +26,21 @@ if (missingVars.length > 0) {
   );
 }
 
+const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+const stripePublishableKey = (process.env.STRIPE_PUBLISHABLE_KEY || '').trim();
+const stripeWebhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+
+const isStripeConfigured =
+  (stripeSecretKey.startsWith('sk_test_') ||
+    stripeSecretKey.startsWith('sk_live_') ||
+    stripeSecretKey.startsWith('rk_test_') ||
+    stripeSecretKey.startsWith('rk_live_')) &&
+  !stripeSecretKey.includes('REPLACE_WITH');
+
+const isStripeWebhookConfigured =
+  stripeWebhookSecret.startsWith('whsec_') &&
+  !stripeWebhookSecret.includes('your_webhook_secret');
+
 export const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -33,5 +48,13 @@ export const env = {
   databaseUrl: databaseUrl!.trim(),
   jwtSecret: jwtSecret!.trim(),
   jwtExpire: process.env.JWT_EXPIRE || '7d',
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrl: (process.env.CLIENT_URL || 'http://localhost:5173').replace(
+    /\/+$/,
+    ''
+  ),
+  stripeSecretKey,
+  stripePublishableKey,
+  stripeWebhookSecret,
+  isStripeConfigured,
+  isStripeWebhookConfigured,
 };

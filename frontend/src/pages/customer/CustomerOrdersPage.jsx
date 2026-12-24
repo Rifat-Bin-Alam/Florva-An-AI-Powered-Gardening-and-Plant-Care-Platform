@@ -13,6 +13,9 @@ import {
   ShoppingBag,
   MessageSquarePlus,
   Pencil,
+  CreditCard,
+  FileText,
+  Eye,
   X
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
@@ -21,11 +24,18 @@ import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
 import ProductImage from '../../components/cards/ProductImage';
 import StarRating from '../../components/common/StarRating';
+import CancelOrderModal from '../../components/orders/CancelOrderModal';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { getCustomerSidebarLinks } from '../../utils/roleNavigation';
 import { orderService } from '../../services/orderService';
 import { reviewService } from '../../services/reviewService';
+import { paymentService } from '../../services/paymentService';
+import {
+  canPayOrderOnline,
+  getOrderStatusMeta,
+  getPaymentStatusMeta
+} from '../../utils/statusBadges';
 
 const TRACKING_STAGES = [
   { key: 'pending', label: 'Order Placed', icon: ShoppingBag, dateField: 'createdAt' },
@@ -60,6 +70,8 @@ export default function OrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cancellingId, setCancellingId] = useState(null);
+  const [cancelModalOrder, setCancelModalOrder] = useState(null);
+  const [payingOrderId, setPayingOrderId] = useState(null);
 
   // Review modal state (supports create and edit for delivered order items)
   const [reviewModal, setReviewModal] = useState(null);
@@ -105,22 +117,39 @@ export default function OrdersPage() {
     return map;
   }, [myReviews]);
 
-  const handleCancelOrder = async (orderId) => {
-    setCancellingId(orderId);
+  const handleConfirmCancelOrder = async ({ reason, customReason }) => {
+    if (!cancelModalOrder) return;
+    setCancellingId(cancelModalOrder._id);
     try {
       const { ok, data } = await orderService.cancelOrder(
-        orderId,
-        'Cancelled by customer',
+        cancelModalOrder._id,
+        { reason, customReason },
         token
       );
       if (!ok) throw new Error(data?.error || 'Failed to cancel order');
 
       showToast('Order cancelled and product stock restored.', 'info');
+      setCancelModalOrder(null);
       await fetchOrdersAndReviews();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handlePayNow = async (orderId) => {
+    setPayingOrderId(orderId);
+    try {
+      const { ok, data } = await paymentService.createOrderCheckoutSession(orderId, token);
+      if (!ok || !data?.checkoutUrl) {
+        throw new Error(data?.error || 'Could not start Stripe Checkout.');
+      }
+      window.location.href = data.checkoutUrl;
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setPayingOrderId(null);
     }
   };
 
@@ -233,7 +262,8 @@ export default function OrdersPage() {
       ) : (
         <div className="space-y-5">
           {orders.map((order) => {
-            const canCancel = ['pending', 'confirmed'].includes(order.orderStatus);
+            // Customers can ONLY cancel orders while status is Pending
+            const canCancel = order.orderStatus === 'pending';
             const isCancelledOrRefunded = ['cancelled', 'refunded'].includes(order.orderStatus);
             const currentStageIndex = STAGE_INDEX[order.orderStatus] ?? 0;
             const isDelivered = order.orderStatus === 'delivered';
@@ -244,23 +274,31 @@ export default function OrdersPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-charcoal-200 dark:border-night-700 pb-4">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-forest-900 dark:text-gray-100">
+                      <Link
+                        to={`/orders/${order._id}`}
+                        className="font-mono text-sm font-bold text-forest-900 dark:text-gray-100 hover:underline"
+                      >
                         {order.orderNumber}
-                      </span>
-                      <Badge variant={statusBadgeVariant(order.orderStatus)} size="sm" className="capitalize">
-                        {order.orderStatus}
+                      </Link>
+                      <Badge variant={getOrderStatusMeta(order.orderStatus).variant} size="sm">
+                        Order: {getOrderStatusMeta(order.orderStatus).label}
                       </Badge>
-                      <Badge variant="default" size="sm" className="capitalize">
-                        Payment: {order.paymentStatus}
+                      <Badge variant={getPaymentStatusMeta(order.paymentStatus).variant} size="sm">
+                        Payment: {getPaymentStatusMeta(order.paymentStatus).label}
                       </Badge>
+                      {order.invoiceCode && (
+                        <Badge variant="default" size="sm" className="font-mono">
+                          {order.invoiceCode}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-charcoal-600 dark:text-charcoal-400">
                       Placed on {new Date(order.createdAt).toLocaleString()} • {order.paymentMethod}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="text-right mr-1">
                       <span className="text-[11px] text-charcoal-600 dark:text-charcoal-400 block">
                         Total
                       </span>
@@ -269,6 +307,31 @@ export default function OrdersPage() {
                       </span>
                     </div>
 
+                    {canPayOrderOnline(order) && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={CreditCard}
+                        isLoading={payingOrderId === order._id}
+                        disabled={payingOrderId === order._id}
+                        onClick={() => handlePayNow(order._id)}
+                      >
+                        {order.paymentStatus === 'failed' ? 'Retry Payment' : 'Pay Now'}
+                      </Button>
+                    )}
+
+                    <Link to={`/orders/${order._id}`}>
+                      <Button variant="outline" size="sm" icon={Eye}>
+                        Details
+                      </Button>
+                    </Link>
+
+                    <Link to={order.invoiceId ? `/invoices/${order.invoiceId}` : `/invoices/order/${order._id}`}>
+                      <Button variant="outline" size="sm" icon={FileText}>
+                        Invoice
+                      </Button>
+                    </Link>
+
                     {canCancel && (
                       <Button
                         variant="danger"
@@ -276,13 +339,23 @@ export default function OrdersPage() {
                         icon={XCircle}
                         isLoading={cancellingId === order._id}
                         disabled={cancellingId === order._id}
-                        onClick={() => handleCancelOrder(order._id)}
+                        onClick={() => setCancelModalOrder(order)}
                       >
                         Cancel Order
                       </Button>
                     )}
                   </div>
                 </div>
+
+                {order.paymentStatus === 'failed' && canPayOrderOnline(order) && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                    <span>
+                      Your previous Stripe payment attempt failed. Your order is saved — click{' '}
+                      <strong>Retry Payment</strong> to try again without creating a duplicate order.
+                    </span>
+                  </div>
+                )}
 
                 {/* Order Tracking Lifecycle Progress or Cancelled State */}
                 {isCancelledOrRefunded ? (
@@ -292,10 +365,26 @@ export default function OrdersPage() {
                       <p className="font-bold text-rose-900 dark:text-rose-200 capitalize">
                         Order {order.orderStatus}
                       </p>
-                      <p className="text-rose-800 dark:text-rose-300">
-                        {order.cancellationReason || 'This order was stopped before delivery.'}
-                        {order.cancelledAt && ` (${new Date(order.cancelledAt).toLocaleString()})`}
-                      </p>
+                      {order.orderStatus === 'cancelled' && order.cancellationReason && (
+                        <p className="text-rose-800 dark:text-rose-200 whitespace-normal break-words leading-relaxed">
+                          <span className="font-semibold">Reason:</span> {order.cancellationReason}
+                        </p>
+                      )}
+                      {order.orderStatus === 'cancelled' && order.cancellationCustomReason && (
+                        <p className="text-rose-800 dark:text-rose-300 whitespace-pre-wrap break-words leading-relaxed">
+                          <span className="font-semibold">Details:</span> {order.cancellationCustomReason}
+                        </p>
+                      )}
+                      {order.cancelledAt && (
+                        <p className="text-rose-700 dark:text-rose-300">
+                          Cancelled on {new Date(order.cancelledAt).toLocaleString()}
+                        </p>
+                      )}
+                      {order.orderStatus === 'refunded' && (
+                        <p className="text-rose-800 dark:text-rose-300">
+                          This order has been refunded.
+                        </p>
+                      )}
                       {order.stockRestored && (
                         <p className="text-[11px] text-rose-700 dark:text-rose-300 font-medium">
                           Reserved nursery stock was restored on{' '}
@@ -545,6 +634,13 @@ export default function OrdersPage() {
           </Card>
         </div>
       )}
+      <CancelOrderModal
+        isOpen={Boolean(cancelModalOrder)}
+        order={cancelModalOrder}
+        submitting={Boolean(cancelModalOrder && cancellingId === cancelModalOrder._id)}
+        onClose={() => setCancelModalOrder(null)}
+        onConfirm={handleConfirmCancelOrder}
+      />
     </DashboardLayout>
   );
 }

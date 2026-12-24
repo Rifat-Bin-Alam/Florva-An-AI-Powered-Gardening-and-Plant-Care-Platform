@@ -1,21 +1,41 @@
 import mongoose, { type ClientSession, type Types } from 'mongoose';
+import { env } from '../../config/environment.js';
 import { AppError } from '../../utils/appError.js';
 import { Product } from '../product/product.model.js';
+import { InvoiceService } from '../invoice/invoice.service.js';
 import type { IUserDocument } from '../user/user.interface.js';
 import { Order } from './order.model.js';
-import type {
-  CreateOrderPayload,
-  IOrderItem,
-  OrderStatus,
-  PaymentMethod,
+import {
+  CUSTOMER_CANCELLATION_REASONS,
+  type CancelOrderPayload,
+  type CreateOrderPayload,
+  type IOrderItem,
+  type OrderStatus,
+  type PaymentMethod,
 } from './order.interface.js';
 
 const ALLOWED_PAYMENTS: readonly PaymentMethod[] = [
   'Cash on Delivery',
-  'bKash',
-  'Nagad',
-  'Card',
+  'Online Payment (Stripe)',
 ];
+
+const normalizePaymentMethod = (raw?: string): PaymentMethod => {
+  const cleaned = (raw || 'Cash on Delivery').trim();
+  if (cleaned === 'Cash on Delivery' || cleaned === 'COD') {
+    return 'Cash on Delivery';
+  }
+  if (
+    cleaned === 'Online Payment (Stripe)' ||
+    cleaned === 'Online Payment' ||
+    cleaned === 'Stripe'
+  ) {
+    return 'Online Payment (Stripe)';
+  }
+  throw new AppError(
+    'Unsupported payment method. Please select Cash on Delivery (COD) or Online Payment (Stripe).',
+    400
+  );
+};
 
 const NEXT_ORDER_STATUS: Record<string, OrderStatus> = {
   pending: 'confirmed',
@@ -32,10 +52,6 @@ const ORDER_STATUS_TIMESTAMP_FIELD: Record<
   delivered: 'deliveredAt',
 };
 
-/**
- * Replica sets / sharded clusters support multi-document transactions.
- * Standalone local MongoDB uses atomic conditional updates + compensating rollback.
- */
 const supportsTransactions = (): boolean => {
   try {
     const client = mongoose.connection.getClient() as {
@@ -132,12 +148,23 @@ const createOrder = async (
   customerId: Types.ObjectId,
   payload: CreateOrderPayload
 ) => {
-  const {
-    items,
-    shippingAddress,
-    paymentMethod = 'Cash on Delivery',
-    simulatePaymentFailure,
-  } = payload;
+  const { items, shippingAddress } = payload;
+  const paymentMethod = normalizePaymentMethod(payload.paymentMethod);
+
+  if (!ALLOWED_PAYMENTS.includes(paymentMethod)) {
+    throw new AppError(
+      'Unsupported payment method. Please select Cash on Delivery (COD) or Online Payment (Stripe).',
+      400
+    );
+  }
+
+  // Reject Stripe orders upfront before touching stock or creating an order
+  if (paymentMethod === 'Online Payment (Stripe)' && !env.isStripeConfigured) {
+    throw new AppError(
+      'Stripe Test Mode is not configured yet. Please set a valid STRIPE_SECRET_KEY in backend/.env and restart the backend server.',
+      503
+    );
+  }
 
   if (!Array.isArray(items) || items.length === 0) {
     throw new AppError('Your order must include at least one product.', 400);
@@ -156,11 +183,7 @@ const createOrder = async (
     );
   }
 
-  if (!ALLOWED_PAYMENTS.includes(paymentMethod as PaymentMethod)) {
-    throw new AppError('Unsupported payment method selected.', 400);
-  }
-
-  // Merge duplicate product lines so combined quantity is checked against stock
+  // Merge duplicate product lines so combined quantity is validated together
   const mergedQuantities = new Map<string, number>();
   for (const rawItem of items) {
     const productId = rawItem?.productId || rawItem?.product;
@@ -182,13 +205,6 @@ const createOrder = async (
 
     const key = String(productId);
     mergedQuantities.set(key, (mergedQuantities.get(key) || 0) + qty);
-  }
-
-  if (simulatePaymentFailure === true) {
-    throw new AppError(
-      'Payment authorization failed. No stock was deducted and no order was created.',
-      402
-    );
   }
 
   const executeOrderPlacement = async (session: ClientSession | null) => {
@@ -252,8 +268,9 @@ const createOrder = async (
       const orderNumber = `FLV-${Date.now().toString().slice(-6)}-${Math.floor(
         1000 + Math.random() * 9000
       )}`;
-      const isPrepaid = paymentMethod !== 'Cash on Delivery';
 
+      // Both COD and Online Payment (Stripe) ALWAYS start as unpaid.
+      // Stripe orders become paid ONLY after verified backend API / webhook confirmation.
       const orderPayload = {
         orderNumber,
         customer: customerId,
@@ -270,14 +287,21 @@ const createOrder = async (
             ? shippingAddress.postalCode.trim()
             : '',
         },
-        paymentMethod: paymentMethod as PaymentMethod,
-        paymentStatus: isPrepaid ? 'paid' : 'pending',
-        orderStatus: 'pending',
+        paymentMethod,
+        paymentStatus: 'unpaid' as const,
+        orderStatus: 'pending' as const,
+        stripeSessionId: '',
+        stripePaymentIntentId: '',
+        paidAt: null,
         confirmedAt: null,
         completedAt: null,
         deliveredAt: null,
         stockDeducted: true,
         stockRestored: false,
+        cancellationReason: '',
+        cancellationCustomReason: '',
+        cancelledBy: null,
+        cancelledByRole: '' as const,
       };
 
       if (session) {
@@ -293,20 +317,26 @@ const createOrder = async (
     }
   };
 
+  let order;
   if (supportsTransactions()) {
     const session = await mongoose.startSession();
     try {
-      let createdOrder;
       await session.withTransaction(async () => {
-        createdOrder = await executeOrderPlacement(session);
+        order = await executeOrderPlacement(session);
       });
-      return createdOrder!;
     } finally {
       await session.endSession();
     }
+  } else {
+    order = await executeOrderPlacement(null);
   }
 
-  return executeOrderPlacement(null);
+  // Generate persistent unique invoice code immediately after order creation
+  const invoice = await InvoiceService.ensureOrderInvoice(order!._id);
+  order!.invoiceId = invoice._id;
+  order!.invoiceCode = invoice.invoiceCode;
+
+  return order!;
 };
 
 const getCustomerOrders = async (customerId: Types.ObjectId) => {
@@ -333,7 +363,6 @@ const getPlatformOrShopOrders = async (user: IUserDocument, status?: string) => 
     return orders;
   }
 
-  // Gardeners only see items belonging to their own shop
   return orders.map((ord) => {
     const shopItems = (ord.items || []).filter(
       (item) => item.gardener.toString() === user._id.toString()
@@ -392,7 +421,7 @@ const getOrderById = async (orderId: string, user: IUserDocument) => {
 const cancelOrder = async (
   orderId: string,
   user: IUserDocument,
-  reason?: string
+  payload?: CancelOrderPayload | string
 ) => {
   if (!mongoose.Types.ObjectId.isValid(orderId)) {
     throw new AppError('Invalid order ID format', 400);
@@ -403,14 +432,16 @@ const cancelOrder = async (
     throw new AppError('Order not found', 404);
   }
 
-  const isOwner = existing.customer.toString() === user._id.toString();
+  const isCustomerOwner =
+    user.role === 'customer' &&
+    existing.customer.toString() === user._id.toString();
   const isInvolvedGardener =
     user.role === 'gardener' &&
     existing.items.some(
       (item) => item.gardener.toString() === user._id.toString()
     );
 
-  if (!isOwner && !isInvolvedGardener) {
+  if (!isCustomerOwner && !isInvolvedGardener) {
     throw new AppError(
       'Access denied: Only the customer or involved shop gardener can cancel this order.',
       403
@@ -420,7 +451,7 @@ const cancelOrder = async (
   if (existing.orderStatus === 'cancelled' || existing.stockRestored) {
     throw new AppError(
       'Order is already cancelled and its inventory has already been restored.',
-      400
+      409
     );
   }
 
@@ -431,11 +462,80 @@ const cancelOrder = async (
     );
   }
 
+  // Customers may ONLY cancel orders while the status is Pending
+  if (isCustomerOwner && existing.orderStatus !== 'pending') {
+    throw new AppError(
+      'Customers can only cancel orders while the status is Pending.',
+      400
+    );
+  }
+
+  // Normalize & validate cancellation reason and optional custom explanation
+  const normalizedPayload: CancelOrderPayload =
+    typeof payload === 'string' ? { reason: payload } : payload || {};
+  const rawReason =
+    typeof normalizedPayload.reason === 'string'
+      ? normalizedPayload.reason.trim()
+      : '';
+  const rawCustomReason =
+    typeof normalizedPayload.customReason === 'string'
+      ? normalizedPayload.customReason.trim()
+      : '';
+
+  let finalReason = '';
+  let finalCustomReason = '';
+
+  if (isCustomerOwner) {
+    if (
+      !rawReason ||
+      !(CUSTOMER_CANCELLATION_REASONS as readonly string[]).includes(rawReason)
+    ) {
+      throw new AppError(
+        'Please select a valid cancellation reason before cancelling your order.',
+        400
+      );
+    }
+
+    if (rawReason === 'Other') {
+      if (rawCustomReason.length < 3) {
+        throw new AppError(
+          'Please provide a custom explanation (at least 3 characters) when selecting "Other".',
+          400
+        );
+      }
+      if (rawCustomReason.length > 500) {
+        throw new AppError(
+          'Custom cancellation explanation must be 500 characters or fewer.',
+          400
+        );
+      }
+      finalCustomReason = rawCustomReason;
+    }
+
+    finalReason = rawReason;
+  } else {
+    finalReason = rawReason || 'Cancelled by nursery staff';
+    if (rawCustomReason.length > 500) {
+      throw new AppError(
+        'Custom cancellation explanation must be 500 characters or fewer.',
+        400
+      );
+    }
+    finalCustomReason = rawCustomReason;
+  }
+
+  const allowedStatuses: OrderStatus[] = isCustomerOwner
+    ? ['pending']
+    : ['pending', 'confirmed'];
+
   const runCancel = async (session: ClientSession | null) => {
     const updateFields: Record<string, unknown> = {
       orderStatus: 'cancelled',
       cancelledAt: new Date(),
-      cancellationReason: reason?.trim() || 'Cancelled by user',
+      cancellationReason: finalReason,
+      cancellationCustomReason: finalCustomReason,
+      cancelledBy: user._id,
+      cancelledByRole: user.role,
     };
 
     if (existing.stockDeducted) {
@@ -443,18 +543,22 @@ const cancelOrder = async (
       updateFields.stockRestoredAt = new Date();
     }
 
-    if (existing.paymentStatus === 'paid') {
-      updateFields.paymentStatus = 'refunded';
-      updateFields.refundedAt = new Date();
+    // Never falsely mark a paid order as refunded during cancellation —
+    // refunds must go through the explicit refundOrder workflow.
+    if (
+      existing.paymentStatus === 'pending' ||
+      existing.paymentStatus === 'unpaid' ||
+      existing.paymentStatus === 'failed'
+    ) {
+      updateFields.paymentStatus = 'cancelled';
     }
 
     const options = session ? { new: true, session } : { new: true };
 
-    // Atomic guard ensures concurrent cancel calls cannot restore stock twice
     const updatedOrder = await Order.findOneAndUpdate(
       {
         _id: orderId,
-        orderStatus: { $in: ['pending', 'confirmed'] },
+        orderStatus: { $in: allowedStatuses },
         stockRestored: false,
       },
       { $set: updateFields },
@@ -463,8 +567,8 @@ const cancelOrder = async (
 
     if (!updatedOrder) {
       throw new AppError(
-        'Order has already been cancelled or cannot be cancelled in its current state.',
-        400
+        'Order can no longer be cancelled because its status changed or it was already cancelled.',
+        409
       );
     }
 
@@ -477,20 +581,22 @@ const cancelOrder = async (
     return updatedOrder;
   };
 
+  let order;
   if (supportsTransactions()) {
     const session = await mongoose.startSession();
     try {
-      let updatedOrder;
       await session.withTransaction(async () => {
-        updatedOrder = await runCancel(session);
+        order = await runCancel(session);
       });
-      return updatedOrder!;
     } finally {
       await session.endSession();
     }
+  } else {
+    order = await runCancel(null);
   }
 
-  return runCancel(null);
+  await InvoiceService.syncOrderInvoice(order!);
+  return order!;
 };
 
 const refundOrder = async (orderId: string, user: IUserDocument) => {
@@ -557,6 +663,7 @@ const refundOrder = async (orderId: string, user: IUserDocument) => {
     }
   }
 
+  await InvoiceService.syncOrderInvoice(updatedOrder);
   return { order: updatedOrder, shouldRestoreStock };
 };
 
@@ -608,21 +715,46 @@ const updateOrderStatus = async (
     );
   }
 
-  order.orderStatus = requestedStatus as OrderStatus;
+  const currentStatus = order.orderStatus;
+  const updateFields: Record<string, unknown> = {
+    orderStatus: requestedStatus as OrderStatus,
+  };
   const tsField = ORDER_STATUS_TIMESTAMP_FIELD[requestedStatus];
   if (tsField && !order[tsField]) {
-    order[tsField] = new Date();
+    updateFields[tsField] = new Date();
   }
 
+  // Only Cash on Delivery marks itself paid upon delivery.
+  // Confirming a COD order does NOT mark it paid.
+  // Online Payment (Stripe) orders are paid strictly through verified Stripe confirmation.
   if (
     requestedStatus === 'delivered' &&
-    order.paymentMethod === 'Cash on Delivery'
+    order.paymentMethod === 'Cash on Delivery' &&
+    order.paymentStatus !== 'paid'
   ) {
-    order.paymentStatus = 'paid';
+    updateFields.paymentStatus = 'paid';
+    updateFields.paidAt = new Date();
   }
 
-  await order.save();
-  return order;
+  // Atomic transition prevents simultaneous cancel & confirm from both succeeding
+  const updatedOrder = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      orderStatus: currentStatus,
+    },
+    { $set: updateFields },
+    { new: true }
+  );
+
+  if (!updatedOrder) {
+    throw new AppError(
+      'Order status changed concurrently (for example, it may have been cancelled). Please refresh and try again.',
+      409
+    );
+  }
+
+  await InvoiceService.syncOrderInvoice(updatedOrder);
+  return updatedOrder;
 };
 
 export const OrderService = {

@@ -53,3 +53,21 @@
 .dark ::-webkit-scrollbar-thumb:hover {
   background: #3D8259;
 }
+
+/* Clean invoice print styling */
+@media print {
+  aside,
+  header,
+  .print\:hidden {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+  .invoice-printable {
+    box-shadow: none !important;
+    border: 1px solid #D1D5DB !important;
+    max-width: 100% !important;
+  }
+}

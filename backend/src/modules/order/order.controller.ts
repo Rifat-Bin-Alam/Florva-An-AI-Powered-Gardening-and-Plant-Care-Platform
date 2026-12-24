@@ -77,11 +77,10 @@ const cancelOrder = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const order = await OrderService.cancelOrder(
-      req.params.id,
-      req.user!,
-      req.body?.reason
-    );
+    const order = await OrderService.cancelOrder(req.params.id, req.user!, {
+      reason: req.body?.reason,
+      customReason: req.body?.customReason,
+    });
     res.status(200).json({
       success: true,
       message: 'Order cancelled and product stock restored.',

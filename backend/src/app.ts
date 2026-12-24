@@ -11,6 +11,7 @@ import {
   notFoundHandler,
 } from './middlewares/error.middleware.js';
 import { apiRoutes } from './routes/index.js';
+import { paymentWebhookHandler } from './modules/payment/payment.route.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,6 +71,18 @@ app.use(
   })
 );
 
+// Stripe webhooks MUST receive the raw body before express.json() modifies it
+app.post(
+  '/api/stripe/webhook',
+  express.raw({ type: 'application/json' }),
+  paymentWebhookHandler
+);
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  paymentWebhookHandler
+);
+
 // Request body parsers
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -98,6 +111,9 @@ app.get('/', (_req: Request, res: Response) => {
       plants: '/api/plants',
       dashboards: '/api/dashboard',
       admin: '/api/admin',
+      payments: '/api/payments',
+      stripeWebhook: '/api/stripe/webhook',
+      invoices: '/api/invoices',
     },
   });
 });

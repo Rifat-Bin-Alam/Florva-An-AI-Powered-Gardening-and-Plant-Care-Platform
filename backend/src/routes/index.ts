@@ -8,6 +8,8 @@ import { gardeningServiceRoutes } from '../modules/gardening-service/gardening-s
 import { serviceBookingRoutes } from '../modules/service-booking/service-booking.route.js';
 import { plantRoutes } from '../modules/plant/plant.route.js';
 import { adminGardenerRoutes } from '../modules/gardener/gardener.route.js';
+import { paymentRoutes } from '../modules/payment/payment.route.js';
+import { invoiceRoutes } from '../modules/invoice/invoice.route.js';
 
 const router = express.Router();
 
@@ -20,5 +22,7 @@ router.use('/services', gardeningServiceRoutes);
 router.use('/bookings', serviceBookingRoutes);
 router.use('/plants', plantRoutes);
 router.use('/admin', adminGardenerRoutes);
+router.use('/payments', paymentRoutes);
+router.use('/invoices', invoiceRoutes);
 
 export const apiRoutes = router;

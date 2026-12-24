@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Package,
   RefreshCw,
@@ -11,6 +12,10 @@ import {
   ClipboardCheck,
   MapPin,
   Phone,
+  FileText,
+  Eye,
+  ChevronDown,
+  ChevronUp,
   X,
 } from 'lucide-react';
 import Card from '../../components/common/Card';
@@ -18,6 +23,7 @@ import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
 import { useAuth } from '../../context/AuthContext';
 import { orderService } from '../../services/orderService';
+import { getOrderStatusMeta, getPaymentStatusMeta } from '../../utils/statusBadges';
 
 const STATUS_TABS = [
   { key: 'all', label: 'All Orders' },
@@ -76,6 +82,11 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
 
   const [confirmModal, setConfirmModal] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
+  const [collapsedCancelIds, setCollapsedCancelIds] = useState({});
+
+  const toggleCancelDetails = (orderId) => {
+    setCollapsedCancelIds((prev) => ({ ...prev, [orderId]: !prev[orderId] }));
+  };
 
   const fetchOrders = useCallback(async () => {
     if (!token) return;
@@ -283,9 +294,15 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
                   const canCancel = ['pending', 'confirmed'].includes(order.orderStatus);
                   const canRefund = order.paymentStatus === 'paid' && order.orderStatus !== 'refunded';
                   const isBusy = busyId === order._id;
+                  const hasCustomCancelReason =
+                    order.orderStatus === 'cancelled' && Boolean(order.cancellationCustomReason);
+                  // Default expanded so gardeners immediately read long cancellation explanations without truncation
+                  const showCancelPanel =
+                    hasCustomCancelReason && !collapsedCancelIds[order._id];
 
                   return (
-                    <tr key={order._id} className="align-top hover:bg-offwhite-100/60 dark:hover:bg-night-900/40">
+                    <React.Fragment key={order._id}>
+                    <tr className="align-top hover:bg-offwhite-100/60 dark:hover:bg-night-900/40">
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         <div className="font-mono font-bold text-forest-900 dark:text-gray-100">
                           {order.orderNumber}
@@ -352,10 +369,24 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
                         </div>
                       </td>
 
-                      <td className="px-3 py-3 space-y-1 min-w-[125px]">
-                        <Badge variant={statusBadgeVariant(order.orderStatus)} size="sm" className="capitalize">
-                          {order.orderStatus}
+                      <td className="px-3 py-3 space-y-1 min-w-[135px]">
+                        <Badge variant={getOrderStatusMeta(order.orderStatus).variant} size="sm">
+                          {getOrderStatusMeta(order.orderStatus).label}
                         </Badge>
+                        <div>
+                          <Badge variant={getPaymentStatusMeta(order.paymentStatus).variant} size="sm">
+                            Pay: {getPaymentStatusMeta(order.paymentStatus).label}
+                          </Badge>
+                        </div>
+                        {order.invoiceCode && (
+                          <Link
+                            to={order.invoiceId ? `/invoices/${order.invoiceId}` : `/invoices/order/${order._id}`}
+                            className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-forest-700 dark:text-sage-300 hover:underline pt-0.5"
+                          >
+                            <FileText className="w-3 h-3 shrink-0" />
+                            <span>{order.invoiceCode}</span>
+                          </Link>
+                        )}
                         {order.confirmedAt && (
                           <div className="text-[10px] text-charcoal-600 dark:text-charcoal-400">
                             Confirmed: {formatDateTime(order.confirmedAt)}
@@ -376,6 +407,39 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
                             Cancelled: {formatDateTime(order.cancelledAt)}
                           </div>
                         )}
+                        {order.orderStatus === 'cancelled' && (
+                          <div className="mt-1 p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] space-y-1 text-rose-900 dark:text-rose-200">
+                            {order.cancelledByRole && (
+                              <p className="font-semibold capitalize whitespace-normal break-words">
+                                Cancelled by {order.cancelledByRole}
+                              </p>
+                            )}
+                            {order.cancellationReason && (
+                              <p className="whitespace-normal break-words leading-snug">
+                                <span className="font-semibold">Reason:</span> {order.cancellationReason}
+                              </p>
+                            )}
+                            {hasCustomCancelReason && (
+                              <button
+                                type="button"
+                                onClick={() => toggleCancelDetails(order._id)}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-800 dark:text-rose-300 hover:underline cursor-pointer"
+                              >
+                                {showCancelPanel ? (
+                                  <>
+                                    <ChevronUp className="w-3 h-3 shrink-0" />
+                                    <span>Hide explanation</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3 h-3 shrink-0" />
+                                    <span>Show full explanation</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {order.stockRestored && (
                           <span className="block text-[10px] font-medium text-charcoal-600 dark:text-charcoal-400">
                             Stock restored
@@ -385,11 +449,23 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
 
                       <td className="px-3.5 py-3 min-w-[155px]">
                         {readOnly ? (
-                          <span className="inline-block text-[11px] font-semibold text-charcoal-600 dark:text-charcoal-400 bg-offwhite-100 dark:bg-night-900 px-2.5 py-1 rounded-md border border-charcoal-200 dark:border-night-700">
-                            Shop-managed (Read-Only)
-                          </span>
+                          <div className="flex flex-col items-start gap-1.5">
+                            <Link to={`/orders/${order._id}`}>
+                              <Button variant="outline" size="sm" icon={Eye}>
+                                View Details
+                              </Button>
+                            </Link>
+                            <span className="inline-block text-[10px] font-semibold text-charcoal-600 dark:text-charcoal-400 bg-offwhite-100 dark:bg-night-900 px-2 py-0.5 rounded-md border border-charcoal-200 dark:border-night-700">
+                              Shop-managed (Read-Only)
+                            </span>
+                          </div>
                         ) : (
                           <div className="flex flex-col items-start gap-1.5">
+                            <Link to={`/orders/${order._id}`}>
+                              <Button variant="outline" size="sm" icon={Eye}>
+                                View Details
+                              </Button>
+                            </Link>
                             {transition ? (
                               <Button
                                 variant="primary"
@@ -439,6 +515,30 @@ export default function OrderOversightTable({ onInventoryChanged, readOnly = fal
                         )}
                       </td>
                     </tr>
+                    {showCancelPanel && (
+                      <tr className="bg-rose-50/70 dark:bg-rose-950/20">
+                        <td colSpan={6} className="px-4 py-3 border-t border-rose-200/80 dark:border-rose-900/60">
+                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="text-[11px] font-bold uppercase tracking-wide text-rose-900 dark:text-rose-200">
+                                Full Cancellation Explanation — {order.cancellationReason}
+                              </p>
+                              <p className="text-xs text-charcoal-900 dark:text-gray-100 whitespace-pre-wrap break-words leading-relaxed">
+                                {order.cancellationCustomReason}
+                              </p>
+                            </div>
+                            <Link
+                              to={`/orders/${order._id}`}
+                              className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-rose-800 dark:text-rose-300 hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5 shrink-0" />
+                              <span>Open Full Order Details</span>
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

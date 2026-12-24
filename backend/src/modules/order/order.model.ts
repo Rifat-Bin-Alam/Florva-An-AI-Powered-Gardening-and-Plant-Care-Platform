@@ -1,6 +1,11 @@
 import mongoose, { Schema } from 'mongoose';
 import type { IOrderDocument, IOrderItem } from './order.interface.js';
 
+const SUPPORTED_PAYMENT_METHODS = [
+  'Cash on Delivery',
+  'Online Payment (Stripe)',
+] as const;
+
 const orderItemSchema = new Schema<IOrderItem>(
   {
     product: {
@@ -41,8 +46,9 @@ const orderItemSchema = new Schema<IOrderItem>(
 );
 
 /**
- * Order Schema — matches V2 `orders` collection in `florva`.
- * Includes idempotent stock control flags to prevent double deductions or restores.
+ * Order Schema — matches existing `orders` collection in `florva`.
+ * Only Cash on Delivery and Online Payment (Stripe) are allowed for new or modified orders.
+ * Existing historical order records remain readable without altering their original paymentMethod.
  */
 const orderSchema = new Schema<IOrderDocument>(
   {
@@ -89,13 +95,25 @@ const orderSchema = new Schema<IOrderDocument>(
     },
     paymentMethod: {
       type: String,
-      enum: ['Cash on Delivery', 'bKash', 'Nagad', 'Card'],
       default: 'Cash on Delivery',
+      validate: {
+        validator: function (this: IOrderDocument, value: string) {
+          // Enforce strictly on new orders or when paymentMethod is being changed
+          if (!this.isNew && !this.isModified('paymentMethod')) {
+            return true;
+          }
+          return (SUPPORTED_PAYMENT_METHODS as readonly string[]).includes(
+            value
+          );
+        },
+        message:
+          'Unsupported payment method. Please select Cash on Delivery or Online Payment (Stripe).',
+      },
     },
     paymentStatus: {
       type: String,
-      enum: ['pending', 'paid', 'failed', 'refunded'],
-      default: 'pending',
+      enum: ['unpaid', 'pending', 'paid', 'failed', 'cancelled', 'refunded'],
+      default: 'unpaid',
     },
     orderStatus: {
       type: String,
@@ -109,6 +127,11 @@ const orderSchema = new Schema<IOrderDocument>(
       ],
       default: 'pending',
     },
+    stripeSessionId: { type: String, default: '', trim: true },
+    stripePaymentIntentId: { type: String, default: '', trim: true },
+    paidAt: { type: Date, default: null },
+    invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', default: null },
+    invoiceCode: { type: String, default: '', trim: true },
     confirmedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     deliveredAt: { type: Date, default: null },
@@ -117,6 +140,13 @@ const orderSchema = new Schema<IOrderDocument>(
     stockRestoredAt: { type: Date, default: null },
     cancelledAt: { type: Date, default: null },
     cancellationReason: { type: String, trim: true, default: '' },
+    cancellationCustomReason: { type: String, trim: true, default: '' },
+    cancelledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    cancelledByRole: {
+      type: String,
+      enum: ['customer', 'gardener', 'admin', 'system', ''],
+      default: '',
+    },
     refundedAt: { type: Date, default: null },
   },
   {
@@ -126,5 +156,6 @@ const orderSchema = new Schema<IOrderDocument>(
 
 orderSchema.index({ customer: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
+orderSchema.index({ stripeSessionId: 1 }, { sparse: true });
 
 export const Order = mongoose.model<IOrderDocument>('Order', orderSchema);

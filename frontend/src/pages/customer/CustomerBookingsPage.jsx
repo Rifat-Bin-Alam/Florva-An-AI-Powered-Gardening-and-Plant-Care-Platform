@@ -7,7 +7,10 @@ import {
   MapPin,
   Clock,
   XCircle,
-  AlertTriangle
+  AlertTriangle,
+  CreditCard,
+  FileText,
+  Eye,
 } from 'lucide-react';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import Card from '../../components/common/Card';
@@ -17,6 +20,12 @@ import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { getCustomerSidebarLinks } from '../../utils/roleNavigation';
 import { bookingService } from '../../services/bookingService';
+import { paymentService } from '../../services/paymentService';
+import {
+  canPayBookingOnline,
+  getBookingStatusMeta,
+  getPaymentStatusMeta,
+} from '../../utils/statusBadges';
 
 export default function CustomerBookingsPage() {
   const { token, showToast } = useAuth();
@@ -27,6 +36,7 @@ export default function CustomerBookingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [payingId, setPayingId] = useState(null);
 
   const fetchBookings = useCallback(async () => {
     if (!token) return;
@@ -47,14 +57,25 @@ export default function CustomerBookingsPage() {
     fetchBookings();
   }, [fetchBookings]);
 
+  const handlePayNow = async (bookingId) => {
+    setPayingId(bookingId);
+    try {
+      const { ok, data } = await paymentService.createBookingCheckoutSession(bookingId, token);
+      if (!ok || !data?.checkoutUrl) {
+        throw new Error(data?.error || 'Could not start Stripe Checkout.');
+      }
+      window.location.href = data.checkoutUrl;
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setPayingId(null);
+    }
+  };
+
   const handleCancelBooking = async (bookingId) => {
     setBusyId(bookingId);
     try {
-      const { ok, data } = await bookingService.cancelBooking(
-        bookingId,
-        'Cancelled by customer',
-        token
-      );
+      const { ok, data } = await bookingService.cancelBooking(bookingId, 'Cancelled by customer', token);
       if (!ok) throw new Error(data?.error || 'Failed to cancel booking');
 
       showToast('Service booking cancelled.', 'info');
@@ -66,22 +87,16 @@ export default function CustomerBookingsPage() {
     }
   };
 
-  const badgeVariant = (status) => {
-    if (status === 'completed' || status === 'confirmed') return 'success';
-    if (status === 'rejected' || status === 'cancelled') return 'danger';
-    return 'warning';
-  };
-
   const sidebarLinks = getCustomerSidebarLinks({
     pathname: location.pathname,
     search: location.search,
-    cartCount
+    cartCount,
   });
 
   return (
     <DashboardLayout
       title="My Service Bookings"
-      subtitle="Track gardening appointment requests and review status updates from your horticulturist."
+      subtitle="Track booking confirmations, progress updates, separate Stripe payment statuses, and invoices."
       role="customer"
       sidebarLinks={sidebarLinks}
       headerActions={
@@ -125,76 +140,136 @@ export default function CustomerBookingsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {bookings.map((b) => (
-            <Card key={b._id} padding="p-5" className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-charcoal-200 dark:border-night-700 pb-3">
-                <div className="space-y-1">
+          {bookings.map((b) => {
+            const bookingMeta = getBookingStatusMeta(b.status);
+            const payMeta = getPaymentStatusMeta(b.paymentStatus);
+            const showPayNow = canPayBookingOnline(b);
+
+            return (
+              <Card key={b._id} padding="p-5" className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-charcoal-200 dark:border-night-700 pb-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/bookings/${b._id}`}
+                        className="font-mono text-sm font-bold text-forest-900 dark:text-gray-100 hover:underline"
+                      >
+                        {b.bookingNumber}
+                      </Link>
+                      <Badge variant={bookingMeta.variant} size="sm">
+                        Booking: {bookingMeta.label}
+                      </Badge>
+                      <Badge variant={payMeta.variant} size="sm">
+                        Payment: {payMeta.label}
+                      </Badge>
+                      {b.invoiceCode && (
+                        <Badge variant="default" size="sm" className="font-mono">
+                          {b.invoiceCode}
+                        </Badge>
+                      )}
+                    </div>
+                    <h3 className="text-base font-bold text-charcoal-900 dark:text-gray-100">
+                      {b.serviceName}
+                    </h3>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-forest-900 dark:text-gray-100">
-                      {b.bookingNumber}
-                    </span>
-                    <Badge variant={badgeVariant(b.status)} size="sm" className="capitalize">
-                      {b.status}
-                    </Badge>
+                    <div className="text-right mr-1">
+                      <span className="text-[11px] text-charcoal-600 dark:text-charcoal-400 block">
+                        Service Fee
+                      </span>
+                      <span className="text-base font-extrabold text-forest-900 dark:text-sage-300">
+                        ৳{Number(b.servicePrice).toLocaleString()}
+                      </span>
+                    </div>
+
+                    {showPayNow && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={CreditCard}
+                        isLoading={payingId === b._id}
+                        disabled={payingId === b._id}
+                        onClick={() => handlePayNow(b._id)}
+                      >
+                        {b.paymentStatus === 'failed' ? 'Retry Payment' : 'Pay Now'}
+                      </Button>
+                    )}
+
+                    <Link to={`/bookings/${b._id}`}>
+                      <Button variant="outline" size="sm" icon={Eye}>
+                        Details
+                      </Button>
+                    </Link>
+
+                    <Link to={b.invoiceId ? `/invoices/${b.invoiceId}` : `/invoices/booking/${b._id}`}>
+                      <Button variant="outline" size="sm" icon={FileText}>
+                        Invoice
+                      </Button>
+                    </Link>
+
+                    {b.status === 'pending' && (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={XCircle}
+                        isLoading={busyId === b._id}
+                        disabled={busyId === b._id}
+                        onClick={() => handleCancelBooking(b._id)}
+                      >
+                        Cancel
+                      </Button>
+                    )}
                   </div>
-                  <h3 className="text-base font-bold text-charcoal-900 dark:text-gray-100">
-                    {b.serviceName}
-                  </h3>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <span className="text-[11px] text-charcoal-600 dark:text-charcoal-400 block">
-                      Service Fee
-                    </span>
-                    <span className="text-base font-extrabold text-forest-900 dark:text-sage-300">
-                      ৳{Number(b.servicePrice).toLocaleString()}
+                {b.paymentStatus === 'failed' && showPayNow && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                    <span>
+                      Your previous Stripe payment attempt failed. Your booking is saved — click{' '}
+                      <strong>Retry Payment</strong> to try again without creating a duplicate booking.
                     </span>
                   </div>
+                )}
 
-                  {b.status === 'pending' && (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      icon={XCircle}
-                      isLoading={busyId === b._id}
-                      disabled={busyId === b._id}
-                      onClick={() => handleCancelBooking(b._id)}
-                    >
-                      Cancel
-                    </Button>
-                  )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-charcoal-700 dark:text-charcoal-300">
+                  <div className="flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
+                    <span>{new Date(b.preferredDate).toLocaleDateString()}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
+                    <span>
+                      {b.preferredTime}
+                      {b.serviceDuration ? ` (${b.serviceDuration})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
+                    <span className="truncate">{b.serviceAddress}</span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-charcoal-700 dark:text-charcoal-300">
-                <div className="flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
-                  <span>{new Date(b.preferredDate).toLocaleDateString()}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
-                  <span>{b.preferredTime} ({b.serviceDuration})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-forest-700 dark:text-sage-400 shrink-0" />
-                  <span className="truncate">{b.serviceAddress}</span>
-                </div>
-              </div>
+                {b.gardener && (
+                  <p className="text-xs text-charcoal-600 dark:text-charcoal-400">
+                    Assigned Gardener:{' '}
+                    <span className="font-semibold text-charcoal-800 dark:text-gray-200">
+                      {b.gardener.shopInfo?.shopName
+                        ? `${b.gardener.shopInfo.shopName} — ${b.gardener.name}`
+                        : b.gardener.name}
+                    </span>
+                  </p>
+                )}
 
-              {b.gardener && (
-                <p className="text-xs text-charcoal-600 dark:text-charcoal-400">
-                  Assigned Gardener: <span className="font-semibold text-charcoal-800 dark:text-gray-200">{b.gardener.name}</span>
-                </p>
-              )}
-
-              {b.statusNote && (
-                <div className="p-3 rounded-lg bg-offwhite-100 dark:bg-night-900 border border-charcoal-200 dark:border-night-700 text-xs text-charcoal-700 dark:text-charcoal-300">
-                  <span className="font-semibold">Update Note:</span> {b.statusNote}
-                </div>
-              )}
-            </Card>
-          ))}
+                {b.statusNote && (
+                  <div className="p-3 rounded-lg bg-offwhite-100 dark:bg-night-900 border border-charcoal-200 dark:border-night-700 text-xs text-charcoal-700 dark:text-charcoal-300">
+                    <span className="font-semibold">Latest Update:</span> {b.statusNote}
+                  </div>
+                )}
+              </Card>
+            );
+          })}
         </div>
       )}
     </DashboardLayout>

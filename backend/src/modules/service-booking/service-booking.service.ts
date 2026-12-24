@@ -1,6 +1,7 @@
 import mongoose, { type Types } from 'mongoose';
 import { AppError } from '../../utils/appError.js';
 import { GardeningService } from '../gardening-service/gardening-service.model.js';
+import { InvoiceService } from '../invoice/invoice.service.js';
 import type { IUserDocument } from '../user/user.interface.js';
 import type {
   BookingStatus,
@@ -10,7 +11,8 @@ import { ServiceBooking } from './service-booking.model.js';
 
 const ALLOWED_GARDENER_TRANSITIONS: Record<string, BookingStatus[]> = {
   pending: ['confirmed', 'rejected'],
-  confirmed: ['completed'],
+  confirmed: ['in_progress', 'completed'],
+  in_progress: ['completed'],
 };
 
 const parseValidFutureOrTodayDate = (dateInput?: string): Date => {
@@ -100,10 +102,33 @@ const createBooking = async (
     serviceAddress: serviceAddress.trim(),
     notes: typeof notes === 'string' ? notes.trim() : '',
     status: 'pending',
+    statusNote: 'Service booking request submitted.',
+    statusHistory: [
+      {
+        status: 'pending',
+        note: 'Service booking request submitted.',
+        updatedBy: customerId,
+        updatedByRole: 'customer',
+        updatedAt: new Date(),
+      },
+    ],
+    paymentMethod: 'Online Payment (Stripe)',
+    paymentStatus: 'unpaid',
+    stripeSessionId: '',
+    stripePaymentIntentId: '',
+    paidAt: null,
   });
 
+  // Create persistent unique invoice immediately using verified service price
+  const invoice = await InvoiceService.ensureBookingInvoice(booking._id);
+  booking.invoiceId = invoice._id;
+  booking.invoiceCode = invoice.invoiceCode;
+
   await booking.populate('service', 'name category price estimatedDuration image');
-  await booking.populate('gardener', 'name specialty');
+  await booking.populate(
+    'gardener',
+    'name email phone specialty shopInfo.shopName shopInfo.city'
+  );
 
   return booking;
 };
@@ -114,7 +139,7 @@ const getCustomerBookings = async (customerId: Types.ObjectId) => {
       'service',
       'name category price estimatedDuration image isAvailable'
     )
-    .populate('gardener', 'name specialty')
+    .populate('gardener', 'name specialty shopInfo.shopName shopInfo.city')
     .sort({ createdAt: -1 });
 };
 
@@ -141,7 +166,7 @@ const getAllBookings = async (status?: string) => {
 
   return ServiceBooking.find(filter)
     .populate('customer', 'name email phone')
-    .populate('gardener', 'name email specialty')
+    .populate('gardener', 'name email specialty shopInfo.shopName')
     .populate('service', 'name category price estimatedDuration image')
     .sort({ createdAt: -1 });
 };
@@ -153,8 +178,14 @@ const getBookingById = async (id: string, user: IUserDocument) => {
 
   const booking = await ServiceBooking.findById(id)
     .populate('customer', 'name email phone')
-    .populate('gardener', 'name specialty')
-    .populate('service', 'name category price estimatedDuration image');
+    .populate(
+      'gardener',
+      'name email phone specialty shopInfo.shopName shopInfo.city'
+    )
+    .populate(
+      'service',
+      'name category description price estimatedDuration image'
+    );
 
   if (!booking) {
     throw new AppError('Booking not found.', 404);
@@ -202,14 +233,27 @@ const cancelCustomerBooking = async (
     );
   }
 
-  booking.status = 'cancelled';
-  booking.cancelledAt = new Date();
-  booking.statusNote =
+  const note =
     typeof reason === 'string' && reason.trim()
       ? reason.trim()
       : 'Cancelled by customer';
 
+  booking.status = 'cancelled';
+  booking.cancelledAt = new Date();
+  booking.statusNote = note;
+  if (booking.paymentStatus !== 'paid') {
+    booking.paymentStatus = 'cancelled';
+  }
+  booking.statusHistory.push({
+    status: 'cancelled',
+    note,
+    updatedBy: customerId,
+    updatedByRole: 'customer',
+    updatedAt: new Date(),
+  });
+
   await booking.save();
+  await InvoiceService.syncBookingInvoice(booking);
   return booking;
 };
 
@@ -227,9 +271,11 @@ const updateBookingStatus = async (
     throw new AppError('Invalid booking ID format.', 400);
   }
 
-  if (!['confirmed', 'rejected', 'completed'].includes(targetStatus)) {
+  if (
+    !['confirmed', 'in_progress', 'rejected', 'completed'].includes(targetStatus)
+  ) {
     throw new AppError(
-      'Invalid booking status. Allowed actions: confirmed, rejected, completed.',
+      'Invalid booking status. Allowed actions: confirmed, in_progress, rejected, completed.',
       400
     );
   }
@@ -254,15 +300,68 @@ const updateBookingStatus = async (
     );
   }
 
-  booking.status = targetStatus as BookingStatus;
-  if (typeof payload.statusNote === 'string' && payload.statusNote.trim()) {
-    booking.statusNote = payload.statusNote.trim();
-  }
+  const note =
+    typeof payload.statusNote === 'string' && payload.statusNote.trim()
+      ? payload.statusNote.trim()
+      : `Booking updated to ${targetStatus.replace('_', ' ')} by gardener.`;
 
   const now = new Date();
+  booking.status = targetStatus as BookingStatus;
+  booking.statusNote = note;
+
   if (targetStatus === 'confirmed') booking.confirmedAt = now;
+  if (targetStatus === 'in_progress') booking.inProgressAt = now;
   if (targetStatus === 'rejected') booking.rejectedAt = now;
   if (targetStatus === 'completed') booking.completedAt = now;
+
+  // IMPORTANT: Confirming or advancing a booking NEVER marks paymentStatus as paid.
+  booking.statusHistory.push({
+    status: targetStatus as BookingStatus,
+    note,
+    updatedBy: gardenerId,
+    updatedByRole: 'gardener',
+    updatedAt: now,
+  });
+
+  await booking.save();
+  await InvoiceService.syncBookingInvoice(booking);
+  return booking;
+};
+
+const addGardenerStatusNote = async (
+  id: string,
+  gardenerId: Types.ObjectId,
+  rawNote?: string
+) => {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError('Invalid booking ID format.', 400);
+  }
+
+  const note = typeof rawNote === 'string' ? rawNote.trim() : '';
+  if (note.length < 2) {
+    throw new AppError('Please enter a status note of at least 2 characters.', 400);
+  }
+
+  const booking = await ServiceBooking.findById(id);
+  if (!booking) {
+    throw new AppError('Booking not found.', 404);
+  }
+
+  if (booking.gardener.toString() !== gardenerId.toString()) {
+    throw new AppError(
+      'Access denied: you can only add updates to your own service bookings.',
+      403
+    );
+  }
+
+  booking.statusNote = note;
+  booking.statusHistory.push({
+    status: booking.status,
+    note,
+    updatedBy: gardenerId,
+    updatedByRole: 'gardener',
+    updatedAt: new Date(),
+  });
 
   await booking.save();
   return booking;
@@ -276,4 +375,5 @@ export const ServiceBookingManager = {
   getBookingById,
   cancelCustomerBooking,
   updateBookingStatus,
+  addGardenerStatusNote,
 };

@@ -27,6 +27,11 @@ router.patch(
   authorize('gardener'),
   ServiceBookingController.updateBookingStatus
 );
+router.patch(
+  '/:id/note',
+  authorize('gardener'),
+  ServiceBookingController.addStatusNote
+);
 
 // Admin platform booking overview
 router.get('/', authorize('admin'), ServiceBookingController.getAllBookings);

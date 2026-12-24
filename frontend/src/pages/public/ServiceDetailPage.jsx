@@ -94,7 +94,7 @@ export default function ServiceDetailPage() {
       if (!ok) throw new Error(data?.error || 'Booking submission failed');
 
       showToast(`Booking ${data.booking.bookingNumber} submitted successfully!`, 'success');
-      navigate('/bookings');
+      navigate(`/bookings/${data.booking._id}?created=1`);
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -231,7 +231,7 @@ export default function ServiceDetailPage() {
               <span>Request Appointment</span>
             </h2>
             <p className="text-xs text-charcoal-600 dark:text-charcoal-400 mt-0.5">
-              Choose your preferred date, time slot, and service address. Payment is settled separately after service confirmation.
+              Choose your preferred date, time slot, and service address. You can pay online via Stripe immediately after submitting or later from your bookings.
             </p>
           </div>
 

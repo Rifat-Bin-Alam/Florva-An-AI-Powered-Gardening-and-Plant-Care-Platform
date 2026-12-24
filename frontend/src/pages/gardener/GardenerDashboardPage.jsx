@@ -16,10 +16,11 @@ import GardenerProductManager from '../../features/gardener/GardenerProductManag
 import GardenerServiceManager from '../../features/gardener/GardenerServiceManager';
 import BookingManagementTable from '../../features/bookings/BookingManagementTable';
 import GardenerAnalyticsPanel from '../../features/gardener/GardenerAnalyticsPanel';
+import GardenerInvoicesPanel from '../../features/gardener/GardenerInvoicesPanel';
 import { getGardenerSidebarLinks } from '../../utils/roleNavigation';
 import { dashboardService } from '../../services/dashboardService';
 
-const GARDENER_TABS = ['overview', 'inventory', 'orders', 'services', 'bookings', 'analytics', 'reviews'];
+const GARDENER_TABS = ['overview', 'inventory', 'orders', 'services', 'bookings', 'invoices', 'analytics', 'reviews'];
 
 export default function GardenerDashboard() {
   const { user, token } = useAuth();
@@ -199,6 +200,8 @@ export default function GardenerDashboard() {
         <GardenerServiceManager />
       ) : activeTab === 'bookings' ? (
         <BookingManagementTable role="gardener" />
+      ) : activeTab === 'invoices' ? (
+        <GardenerInvoicesPanel />
       ) : activeTab === 'analytics' ? (
         <GardenerAnalyticsPanel />
       ) : activeTab === 'reviews' ? (

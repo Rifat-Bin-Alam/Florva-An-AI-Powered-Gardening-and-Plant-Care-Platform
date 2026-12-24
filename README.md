@@ -1,170 +1,33 @@
 # Florva V3 — Botanical Plant Care & Gardening Platform
 
-Florva V3 is a clean, modular full-stack rebuild of Florva with a **TypeScript Express + Mongoose backend** and a **React + Vite + Tailwind CSS frontend**. It preserves every working feature, business rule, security guard, and responsive UI from V2 while organizing the codebase so it is easy to read, debug, maintain, and explain.
+Florva V3 is a clean, modular full-stack rebuild of Florva with a **TypeScript Express + Mongoose backend** and a **React + Vite + Tailwind CSS frontend**, including **Stripe Test Mode Checkout**, **Order Management**, **Gardening Service Bookings with Status Timelines**, and **PDF Invoice Generation**.
 
 ---
 
-## 1. Project Overview
+## 1. Key Features
 
-Florva connects plant enthusiasts, verified gardeners/nurseries, and platform administrators in one responsive web application:
-
-- **Customers** can browse in-stock plants and gardening services, manage a persistent shopping cart, place orders with atomic stock verification, track deliveries, leave verified product reviews, book gardening services, and manage personal plant care & watering schedules.
-- **Gardeners** can apply with shop details and a PDF verification document, manage their own product catalog (with automatic `100×100 px`, `<= 100 KB` thumbnail processing), process shop orders step by step, publish gardening services, manage service bookings, reply to customer reviews, and view real MongoDB sales analytics.
-- **Administrators** can monitor users, products, categories, orders, and service bookings; securely inspect gardener verification PDFs and approve or reject applications; moderate reviews with an audit log; and track platform analytics.
-
----
-
-## 2. Key Features
-
-- Public homepage, product catalog, product detail pages, gardening service catalog, service detail pages, and About page.
-- JWT authentication with persistent login sessions, role-based access control (`customer`, `gardener`, `admin`), and account suspension checks.
-- Gardener shop verification workflow with private PDF storage (outside public `/uploads`).
-- Product CRUD with Sharp image validation, resizing (`100×100 px`), compression (`<= 100 KB`), and automatic orphan image cleanup.
-- Shopping cart (guest & per-user `localStorage`) with stock-clamped quantities and shipping calculation (free shipping >= ৳2,500; otherwise ৳80).
-- Atomic order placement with ReplicaSet transaction support / standalone compensating rollback, sequential order status progression (`pending → confirmed → completed → delivered`), cancellation with idempotent stock restoration, and paid order refunds.
-- Verified product reviews (only for delivered orders, duplicate-protected), one permanent official gardener reply per review, and admin moderation audit logs.
-- Gardening services CRUD, service booking lifecycle (`pending → confirmed/rejected → completed`, customer cancel while pending).
-- Personal plant collection CRUD with photo uploads, indoor/outdoor/custom locations, watering schedule view, and one-click watering log updates.
-- Real MongoDB aggregation analytics for Customer, Gardener (`daily`, `weekly`, `monthly`, `yearly`), and Admin dashboards.
-- Responsive desktop, tablet, and mobile layouts with light/dark theme toggle using Florva's color palette (`#174D32`, `#A8C5A0`, `#F8FAF6`, `#1F2937`).
+- **Customer Checkout (2 payment methods only):** `Cash on Delivery (COD)` and `Online Payment (Stripe)` — bKash, Nagad, and generic Card options have been removed.
+- **Stripe Test Mode Payments & Pay Now:**
+  - Online Payment orders start as `Pending` / `Unpaid` and transition to `Paid` / `Confirmed` strictly after verified Stripe API or signed webhook confirmation.
+  - Cancelled/failed/expired checkouts preserve the order or booking without marking it Paid and expose a **Pay Now / Retry Payment (Stripe)** button reusing the same order and invoice.
+  - COD orders start as `Pending` / `Unpaid` and become `Confirmed` only when accepted by the gardener (without marking payment `Paid` until delivery).
+  - Customers can cancel orders **only while `Pending`**, with a required cancellation reason (and custom explanation when selecting **Other**). Stock is restored atomically once and the original invoice is preserved for audit.
+  - Service booking payment status is strictly separate from booking status (paying does NOT auto-confirm; confirming does NOT auto-mark Paid).
+  - Webhook signature verification (`express.raw`) and event-level idempotency via `stripewebhookevents`.
+- **Gardening Service Booking & Gardener Workflow:**
+  - Persistent status workflow: `Pending Confirmation → Confirmed → In Progress → Completed` (plus separate `Rejected` and `Cancelled` statuses).
+  - Chronological `statusHistory` timeline and gardener update notes visible to customers.
+- **Invoice Generation & PDF Downloads:**
+  - Sequential unique invoice codes (`FLV-INV-2026-000001`) backed by an atomic MongoDB `counters` collection.
+  - Immutable price/item snapshots for both product orders and gardening service bookings.
+  - Read-only web invoice views, clean print styling (`window.print()`), and downloadable PDFs (`pdfkit`) for customers, assigned gardeners, and admins.
+- **Existing Florva Features Preserved:** Public storefront, product CRUD with `100×100 px` `<= 100 KB` Sharp thumbnails, cart, order tracking, verified reviews & replies, admin moderation & gardener verification PDFs, personal plants & watering schedule, and real MongoDB analytics.
 
 ---
 
-## 3. Technologies Used
+## 2. Environment Variables
 
-- **Backend:** Node.js, TypeScript, Express 4, Mongoose 8, MongoDB, JWT (`jsonwebtoken`), `bcryptjs`, `multer`, `sharp`, `helmet`, `cors`, `morgan`, `dotenv`, `tsx`
-- **Frontend:** React 18, Vite 5 (with source maps), React Router DOM 6, Tailwind CSS 3, `lucide-react`, `clsx`
-- **Database:** Local MongoDB Community Server (reuses existing `florva` database)
-
----
-
-## 4. Folder Structure
-
-```text
-V3/
-├── frontend/
-│   ├── index.html
-│   ├── package.json
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   ├── vite.config.js
-│   └── src/
-│       ├── components/
-│       │   ├── cards/           # ProductCard, ProductImage
-│       │   ├── common/          # Badge, Button, Card, Input, ProtectedRoute, StarRating, Toast, AnalyticsCharts
-│       │   └── navigation/      # Navbar, Footer, UserProfileMenu, DashboardSidebar
-│       ├── context/             # AuthContext, CartContext
-│       ├── features/
-│       │   ├── admin/           # GardenerApplicationsPanel
-│       │   ├── bookings/        # BookingManagementTable
-│       │   ├── gardener/        # GardenerProductManager, ProductFormModal, GardenerServiceManager, GardenerAnalyticsPanel
-│       │   ├── orders/          # OrderOversightTable
-│       │   └── reviews/         # ReviewManagementPanel
-│       ├── layouts/             # PublicLayout, DashboardLayout, AdaptiveStoreLayout
-│       ├── pages/
-│       │   ├── admin/           # AdminDashboardPage
-│       │   ├── auth/            # LoginPage, RegisterPage, GardenerRegisterPage
-│       │   ├── customer/        # CustomerDashboardPage, CheckoutPage, CustomerOrdersPage, CustomerBookingsPage, MyPlantsPage, PlantDetailPage, ProfilePage
-│       │   ├── gardener/        # GardenerDashboardPage
-│       │   └── public/          # HomePage, AboutPage, ProductListPage, ProductDetailPage, ServiceListPage, ServiceDetailPage, CartPage, NotFoundPage
-│       ├── services/            # apiClient + domain API services (no scattered fetch calls)
-│       ├── utils/               # roleNavigation
-│       ├── App.jsx
-│       ├── index.css
-│       └── main.jsx
-├── backend/
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── .env.example
-│   ├── .env                     # Local only (gitignored)
-│   ├── uploads/                 # Public uploaded images (binaries gitignored; .gitkeep tracked)
-│   │   ├── products/
-│   │   ├── services/
-│   │   ├── plants/
-│   │   └── shops/
-│   ├── private_uploads/         # Private verification PDFs (gitignored, never served statically)
-│   └── src/
-│       ├── app.ts
-│       ├── server.ts
-│       ├── config/
-│       │   ├── database.ts
-│       │   └── environment.ts
-│       ├── middlewares/
-│       │   ├── auth.middleware.ts
-│       │   ├── role.middleware.ts
-│       │   ├── error.middleware.ts
-│       │   └── upload.middleware.ts
-│       ├── modules/
-│       │   ├── analytics/
-│       │   ├── auth/
-│       │   ├── gardener/
-│       │   ├── gardening-service/
-│       │   ├── order/
-│       │   ├── plant/
-│       │   ├── product/
-│       │   ├── review/
-│       │   ├── service-booking/
-│       │   └── user/
-│       ├── routes/
-│       │   └── index.ts
-│       ├── types/
-│       │   └── express.d.ts
-│       └── utils/
-│           ├── appError.ts
-│           └── escapeRegex.ts
-├── .gitignore
-├── package.json
-├── PROJECT_STATUS.md
-└── README.md
-```
-
----
-
-## 5. Backend Architecture
-
-Each backend domain inside `backend/src/modules/<module>/` follows a consistent separation of responsibilities:
-
-- `*.interface.ts` — TypeScript interfaces, types, and payload contracts.
-- `*.model.ts` — Mongoose schema, validation rules, indexes, and model export.
-- `*.service.ts` — Database queries and business logic.
-- `*.controller.ts` — HTTP request extraction and JSON response formatting.
-- `*.route.ts` — Express endpoints and auth/role/upload middleware.
-
-All API routes are mounted cleanly in `backend/src/routes/index.ts` under `/api`.
-
----
-
-## 6. Frontend Architecture
-
-- All HTTP calls live inside `frontend/src/services/` (`apiClient.js` plus one service file per domain such as `productService.js`, `orderService.js`, `reviewService.js`, `plantService.js`).
-- Pages are grouped by role/area (`public/`, `auth/`, `customer/`, `gardener/`, `admin/`) with clear filenames that map straight to what you see in the browser.
-- Complex multi-tab widgets live in `frontend/src/features/` (for example, `GardenerProductManager.jsx` and its extracted `ProductFormModal.jsx`).
-- Vite development and production builds keep source maps enabled (`build.sourcemap: true`) for easy browser DevTools debugging.
-
----
-
-## 7. Local MongoDB & Compass Setup
-
-1. Ensure **MongoDB Community Server** is installed and running locally on port `27017`.
-2. Open **MongoDB Compass** and connect to:
-   ```text
-   mongodb://127.0.0.1:27017/
-   ```
-3. Florva V3 reuses the existing **`florva`** database and preserves all existing collections:
-   - `users`
-   - `products`
-   - `orders`
-   - `reviews`
-   - `gardeningservices`
-   - `servicebookings`
-   - `plants`
-4. The application works normally even when Compass is closed, as long as the MongoDB service is running.
-
----
-
-## 8. Environment Variable Setup
-
-Copy `backend/.env.example` to `backend/.env`:
+Copy `backend/.env.example` to `backend/.env` and fill in your real **Stripe Test Mode** keys:
 
 ```env
 PORT=5000
@@ -173,164 +36,71 @@ DATABASE_URL=mongodb://127.0.0.1:27017/florva
 JWT_SECRET=replace_with_a_strong_random_secret
 JWT_EXPIRE=7d
 CLIENT_URL=http://localhost:5173
+
+# Stripe Test Mode Credentials (never commit real keys)
+STRIPE_SECRET_KEY=sk_test_replace_with_your_key
+STRIPE_PUBLISHABLE_KEY=pk_test_replace_with_your_key
+STRIPE_WEBHOOK_SECRET=whsec_replace_with_your_secret
 ```
 
-Notes:
-- Required variables (`DATABASE_URL`, `JWT_SECRET`) are validated at startup in `backend/src/config/environment.ts`.
-- Never commit `backend/.env` or expose backend secrets in the frontend.
-- `frontend/.env.example` defines `VITE_API_URL=http://localhost:5000` (in dev, Vite proxies `/api` and `/uploads` directly to `http://127.0.0.1:5000`).
+Copy `frontend/.env.example` to `frontend/.env` if needed:
+
+```env
+VITE_API_URL=http://localhost:5000
+VITE_STRIPE_PUBLISHABLE_KEY=pk_test_replace_with_your_key
+```
 
 ---
 
-## 9. Installation & Running Locally
-
-### Install Dependencies
-
-From the `V3/` root folder:
+## 3. Running Locally & Database Migration
 
 ```bash
+# Install dependencies
 npm run install:all
-```
 
-Or separately:
+# Backfill existing orders/bookings & generate missing invoices (safe & idempotent)
+cd backend && npm run migrate
 
-```bash
-cd backend && npm install
-cd ../frontend && npm install
-```
-
-### Start the Backend (Development)
-
-```bash
-cd backend
-npm run dev
-```
-
-Or from the root:
-
-```bash
+# Start backend (development)
 npm run dev:backend
-```
 
-Backend runs at `http://localhost:5000` (health check: `http://localhost:5000/api/health`).
-
-### Start the Frontend (Development)
-
-In a second terminal:
-
-```bash
-cd frontend
-npm run dev
-```
-
-Or from the root:
-
-```bash
+# Start frontend (development)
 npm run dev:frontend
-```
 
-Frontend runs at `http://localhost:5173`.
-
----
-
-## 10. Building for Production
-
-### Build Backend (TypeScript → JavaScript in `backend/dist/`)
-
-```bash
-cd backend
-npm run build
-npm start
-```
-
-Type check without emitting files:
-
-```bash
-cd backend
-npm run typecheck
-```
-
-### Build Frontend (Vite → `frontend/dist/`)
-
-```bash
-cd frontend
-npm run build
-npm run preview
-```
-
-### Build Both from Root
-
-```bash
+# Production builds
 npm run build
 ```
 
 ---
 
-## 11. API Endpoint Organization
+## 4. Local Stripe Webhook Forwarding (Stripe CLI)
 
-| Base Path | Purpose |
-| --- | --- |
-| `GET /api/health` | Server uptime and live MongoDB connection status |
-| `/api/auth` | Customer registration, gardener application (`multipart/form-data`), login, `/me`, profile update |
-| `/api/products` | Public product catalog (`/catalog`, `/catalog/:id`) & gardener CRUD + status toggle |
-| `/api/orders` | Customer checkout & order history, admin/gardener monitoring, cancel/refund/status transitions |
-| `/api/reviews` | Public product reviews, customer eligibility/CRUD, gardener replies, admin moderation |
-| `/api/services` | Public gardening services catalog & gardener CRUD + availability toggle |
-| `/api/bookings` | Customer booking creation/cancel, gardener confirm/reject/complete, admin overview |
-| `/api/plants` | Customer personal plant collection CRUD, watering log, admin read-only list |
-| `/api/dashboard` | Role-scoped overview & real MongoDB analytics for customer, gardener, and admin |
-| `/api/admin` | Admin gardener application listing, private PDF viewing, and approve/reject decisions |
+1. Install the Stripe CLI and log in (`stripe login`).
+2. Forward webhook events to Florva's raw-body webhook endpoint:
+   ```bash
+   stripe listen --forward-to http://localhost:5000/api/stripe/webhook
+   ```
+3. Copy the printed signing secret (`whsec_...`) into `backend/.env` as `STRIPE_WEBHOOK_SECRET` and restart the backend.
+4. Trigger test checkouts from Florva's Checkout or Bookings pages using Stripe Test Mode cards (e.g., `4242 4242 4242 4242`).
 
 ---
 
-## 12. Authentication & Role Overview
+## 5. New API Endpoints
 
-- Passwords are hashed automatically via `bcryptjs` in `user.model.ts`.
-- Login issues a signed JWT valid for `JWT_EXPIRE` (default `7d`).
-- Protected routes require `Authorization: Bearer <token>`.
-- `role.middleware.ts` enforces role authorization and blocks `pending` or `rejected` gardeners from accessing shop management routes.
-- Ownership checks in services ensure gardeners only edit/delete their own products, services, orders, and bookings, and customers only access their own orders, bookings, reviews, and plants.
-
----
-
-## 13. Image & PDF Upload Handling
-
-- **Product images:** Validated by Sharp magic bytes (`jpeg`, `png`, `webp`), cropped/resized to exactly `100×100 px`, compressed to `<= 100 KB`, stored in `backend/uploads/products/`.
-- **Service, plant, and shop images:** Validated by Sharp, capped at `1200 px` max dimension and `<= 2 MB`, stored in `backend/uploads/{services,plants,shops}/`.
-- **Gardener verification PDFs:** Validated via `%PDF-` magic header and stored in `backend/private_uploads/verifications/`. They are **never** served statically and can only be streamed via the admin-authenticated endpoint `GET /api/admin/gardener-applications/:id/document`.
-
----
-
-## 14. Verifying Database Collections in Compass
-
-After starting the backend:
-
-1. Connect MongoDB Compass to `mongodb://127.0.0.1:27017/`.
-2. Open the `florva` database.
-3. Confirm existing collections (`users`, `products`, `orders`, `reviews`, `gardeningservices`, `servicebookings`, `plants`) contain your original documents intact.
-4. Any new plant, product, order, review, or booking created in V3 appears live in the same collections.
-
----
-
-## 15. Testing Instructions
-
-1. Build both apps: `npm run build` from `V3/`.
-2. Check backend health: open `http://localhost:5000/api/health` and confirm `"isConnected": true` and `"name": "florva"`.
-3. Open `http://localhost:5173` and verify:
-   - Homepage loads live products and gardening services with working images.
-   - Product search, category filters, and sorting work on `/products`.
-   - Service catalog and detail pages work on `/services`.
-   - Cart updates and subtotal/shipping calculations work on `/cart`.
-   - Login, Customer dashboard, Plant care schedule, Orders, Bookings, Gardener dashboard, and Admin dashboard enforce their respective permissions.
-   - Refreshing any route directly works cleanly.
-   - Light/dark theme toggle and mobile navigation drawer work cleanly.
-
----
-
-## 16. GitHub Repository
-
-Target repository:
-
-`https://github.com/Rifat-Bin-Alam/Florva-An-AI-Powered-Gardening-and-Plant-Care-Platform`
-
-Local V3 is kept completely separate from V2 (`D:\IUBAT\Practicum\Project\V2`). Environment secrets (`.env`), `node_modules/`, `dist/`, uploaded binaries, `private_uploads/`, and `template.zip` are excluded by `.gitignore`.
+| Endpoint | Role | Purpose |
+| --- | --- | --- |
+| `GET /api/payments/config` | Public | Safe Stripe config (`publishableKey`, `stripeConfigured`) |
+| `POST /api/payments/orders/:orderId/checkout-session` | Customer | Create/retry Stripe Checkout Session for an unpaid order |
+| `POST /api/payments/bookings/:bookingId/checkout-session` | Customer | Create/retry Stripe Checkout Session for an unpaid booking |
+| `POST /api/payments/verify-session` | Customer | Verify Stripe session via Stripe API and update status/invoice |
+| `POST /api/payments/cancel-session` | Customer | Keep unpaid order/booking intact after cancelling Checkout |
+| `POST /api/stripe/webhook` | Stripe (raw) | Primary signature-verified, idempotent Stripe webhook endpoint |
+| `POST /api/payments/webhook` | Stripe (raw) | Alias signature-verified, idempotent webhook handler |
+| `PATCH /api/bookings/:id/note` | Gardener | Post customer-visible progress update note on assigned booking |
+| `GET /api/invoices/my` | Customer | List customer's order & service invoices |
+| `GET /api/invoices/gardener` | Gardener | List invoices for assigned service bookings |
+| `GET /api/invoices/admin` | Admin | List platform invoices |
+| `GET /api/invoices/by-order/:orderId` | Authorized | Fetch invoice by Order ID |
+| `GET /api/invoices/by-booking/:bookingId` | Authorized | Fetch invoice by Booking ID |
+| `GET /api/invoices/:id` | Authorized | View invoice by ID or `invoiceCode` |
+| `GET /api/invoices/:id/pdf` | Authorized | Download generated PDF invoice |

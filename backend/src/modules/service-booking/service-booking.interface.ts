@@ -3,9 +3,26 @@ import type { Document, Types } from 'mongoose';
 export type BookingStatus =
   | 'pending'
   | 'confirmed'
-  | 'rejected'
+  | 'in_progress'
   | 'completed'
+  | 'rejected'
   | 'cancelled';
+
+export type BookingPaymentStatus =
+  | 'unpaid'
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'cancelled'
+  | 'refunded';
+
+export interface IBookingStatusHistoryEntry {
+  status: BookingStatus;
+  note: string;
+  updatedBy: Types.ObjectId | null;
+  updatedByRole: 'customer' | 'gardener' | 'admin' | 'system';
+  updatedAt: Date;
+}
 
 export interface IServiceBooking {
   bookingNumber: string;
@@ -21,7 +38,16 @@ export interface IServiceBooking {
   notes: string;
   status: BookingStatus;
   statusNote: string;
+  statusHistory: IBookingStatusHistoryEntry[];
+  paymentMethod: string;
+  paymentStatus: BookingPaymentStatus;
+  stripeSessionId: string;
+  stripePaymentIntentId: string;
+  paidAt: Date | null;
+  invoiceId: Types.ObjectId | null;
+  invoiceCode: string;
   confirmedAt: Date | null;
+  inProgressAt: Date | null;
   rejectedAt: Date | null;
   completedAt: Date | null;
   cancelledAt: Date | null;
